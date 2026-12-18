@@ -1,13 +1,55 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { Search, MapPin, Package, CheckCircle2, AlertTriangle, Loader2 } from 'lucide-react';
+import {
+  Search,
+  MapPin,
+  Package,
+  CheckCircle2,
+  AlertTriangle,
+  Loader2,
+  Copy,
+  Check,
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import Navbar from '../components/Navbar';
 import ShipmentMap from '../components/ShipmentMap';
 
 const STATUS_STEPS = ['CREATED', 'PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED'];
 
-const formatStatus = (s) => s.replaceAll('_', ' ');
+const formatStatus = (s) => (s || 'CREATED').replaceAll('_', ' ');
+
+const formatEventTime = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString([], {
+    month: 'numeric',
+    day: 'numeric',
+    year: '2-digit',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+};
+
+const getPaymentBadge = (status) => {
+  const normalized = (status || 'unpaid').toLowerCase();
+  if (normalized === 'paid') {
+    return {
+      label: 'PAID',
+      className: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+    };
+  }
+  if (normalized === 'confirming' || normalized === 'pending') {
+    return {
+      label: 'CONFIRMING',
+      className: 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
+    };
+  }
+  return {
+    label: normalized.toUpperCase(),
+    className: 'bg-surface text-secondary border border-line',
+  };
+};
 
 export default function TrackPage() {
   const { trackingNumber } = useParams();
@@ -17,11 +59,13 @@ export default function TrackPage() {
   const [shipment, setShipment] = useState(null);
   const [loading, setLoading] = useState(false);
   const [notFound, setNotFound] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     if (!trackingNumber) return;
     setQuery(trackingNumber);
 
+    let active = true;
     const fetchTracking = async () => {
       setLoading(true);
       setNotFound(false);
@@ -30,6 +74,8 @@ export default function TrackPage() {
       const { data, error } = await supabase.rpc('track_shipment', {
         p_tracking_number: trackingNumber,
       });
+
+      if (!active) return;
 
       if (error || !data) {
         setNotFound(true);
@@ -40,6 +86,9 @@ export default function TrackPage() {
     };
 
     fetchTracking();
+    return () => {
+      active = false;
+    };
   }, [trackingNumber]);
 
   const handleSearch = (e) => {
@@ -49,7 +98,21 @@ export default function TrackPage() {
     navigate(`/track/${encodeURIComponent(cleaned)}`);
   };
 
+  const handleCopyTracking = async () => {
+    if (!shipment?.tracking_number) return;
+    try {
+      await navigator.clipboard.writeText(shipment.tracking_number);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const events = Array.isArray(shipment?.events) ? shipment.events : [];
+  const isDelivered = shipment?.current_status === 'DELIVERED';
   const currentStepIndex = shipment ? STATUS_STEPS.indexOf(shipment.current_status) : -1;
+  const paymentBadge = getPaymentBadge(shipment?.payment_status);
 
   return (
     <div className="min-h-screen bg-page text-primary flex flex-col">
@@ -58,7 +121,7 @@ export default function TrackPage() {
       <main className="max-w-4xl mx-auto px-4 py-10 w-full flex-1">
         <h1 className="text-3xl font-bold text-primary">Track your shipment</h1>
         <p className="mt-1 text-sm text-secondary">
-          Enter your Rovexnn tracking number to view live scan history and delivery status.
+          Enter your Rovexn tracking number to view live scan history and delivery status.
         </p>
 
         {/* Search Bar */}
@@ -69,7 +132,7 @@ export default function TrackPage() {
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="RVX-849201"
+              placeholder="RVXN-849201Z"
               className="w-full pl-10 pr-4 py-3 rounded-xl bg-card border border-line text-primary placeholder:text-secondary focus:outline-none focus:ring-2 focus:ring-brand-orange/40"
             />
           </div>
@@ -95,7 +158,8 @@ export default function TrackPage() {
             <AlertTriangle className="w-8 h-8 text-brand-orange mx-auto mb-2" />
             <h2 className="font-semibold text-primary">Tracking number not found</h2>
             <p className="mt-1 text-sm text-secondary">
-              Double-check <span className="font-mono font-medium text-primary">{trackingNumber}</span> and try again.
+              Double-check{' '}
+              <span className="font-mono font-medium text-primary">{trackingNumber}</span> and try again.
             </p>
           </div>
         )}
@@ -103,33 +167,61 @@ export default function TrackPage() {
         {/* Shipment Details */}
         {shipment && !loading && (
           <div className="mt-8 space-y-6">
-            {/* Summary Card */}
+            {/* Summary + Status Header */}
             <div className="p-6 rounded-2xl bg-card border border-line">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <span className="text-xs font-semibold uppercase tracking-wider text-secondary">
-                    Tracking Number
+                    {isDelivered ? 'Delivered' : 'Tracking Number'}
                   </span>
-                  <h2 className="text-2xl font-bold font-mono text-primary">
-                    {shipment.tracking_number}
-                  </h2>
-                  <p className="mt-1 text-sm text-secondary">
+                  <div className="flex items-center gap-2 mt-0.5">
+                    <h2 className="text-2xl sm:text-3xl font-extrabold font-mono text-brand-navy dark:text-white">
+                      {isDelivered
+                        ? formatEventTime(shipment.delivered_at || events[0]?.occurred_at)
+                        : shipment.tracking_number}
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={handleCopyTracking}
+                      className="p-1.5 rounded-lg border border-line bg-surface text-secondary hover:text-primary"
+                      title="Copy tracking number"
+                    >
+                      {copied ? (
+                        <Check className="w-4 h-4 text-emerald-500" />
+                      ) : (
+                        <Copy className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+
+                  {isDelivered && (
+                    <p className="text-xs font-mono text-secondary mt-1">
+                      Tracking ID: <span className="text-primary">{shipment.tracking_number}</span>
+                    </p>
+                  )}
+
+                  <p className="mt-1.5 text-sm text-secondary">
                     {shipment.origin_zone} → {shipment.destination_zone} •{' '}
                     <span className="capitalize">{shipment.service_level}</span>
                   </p>
                 </div>
 
-                <span
-                  className={`px-3 py-1 rounded-full text-xs font-semibold ${
-                    shipment.current_status === 'DELIVERED'
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                      : shipment.current_status === 'EXCEPTION'
-                      ? 'bg-red-500/15 text-red-700 dark:text-red-400'
-                      : 'bg-brand-orange/15 text-brand-orange'
-                  }`}
-                >
-                  {formatStatus(shipment.current_status)}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`px-3 py-1 rounded-full text-xs font-semibold ${paymentBadge.className}`}>
+                    {paymentBadge.label}
+                  </span>
+                  <span
+                    className={`px-3 py-1 rounded-full text-xs font-semibold ${
+                      isDelivered
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                        : shipment.current_status === 'EXCEPTION'
+                        ? 'bg-red-500/15 text-red-700 dark:text-red-400'
+                        : 'bg-brand-orange/15 text-brand-orange'
+                    }`}
+                  >
+                    {formatStatus(shipment.current_status)}
+                  </span>
+                </div>
               </div>
 
               {/* Progress Stepper */}
@@ -159,41 +251,53 @@ export default function TrackPage() {
             {/* Hub-to-Hub Route Map */}
             <ShipmentMap shipment={shipment} />
 
-            {/* Event Timeline */}
+            {/* Vertical Event Timeline */}
             <div className="p-6 rounded-2xl bg-card border border-line">
-              <h3 className="text-lg font-semibold text-primary mb-4">Tracking History</h3>
+              <h3 className="text-lg font-semibold text-primary mb-5">Tracking History</h3>
 
-              {shipment.events.length === 0 ? (
+              {events.length === 0 ? (
                 <div className="flex items-center gap-3 text-sm text-secondary">
-                  <Package className="w-4 h-4 text-brand-orange" />
+                  <Package className="w-4 h-4 text-brand-orange shrink-0" />
                   Label created — awaiting first scan.
                 </div>
               ) : (
-                <ol className="relative border-l border-line ml-2 space-y-6">
-                  {shipment.events.map((ev, i) => (
-                    <li key={i} className="ml-6">
-                      <span
-                        className={`absolute -left-2.5 flex items-center justify-center w-5 h-5 rounded-full ${
-                          i === 0 ? 'bg-brand-orange text-white' : 'bg-surface text-secondary border border-line'
-                        }`}
-                      >
-                        {ev.status === 'DELIVERED' ? (
-                          <CheckCircle2 className="w-3 h-3" />
-                        ) : (
-                          <MapPin className="w-3 h-3" />
-                        )}
-                      </span>
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <p className="font-semibold text-sm text-primary">
-                          {formatStatus(ev.status)} — {ev.location_label}
-                        </p>
-                        <time className="text-xs text-secondary">
-                          {new Date(ev.occurred_at).toLocaleString()}
-                        </time>
-                      </div>
-                      {ev.notes && <p className="mt-1 text-sm text-secondary">{ev.notes}</p>}
-                    </li>
-                  ))}
+                <ol className="relative ml-2.5 border-l-2 border-emerald-500/70 space-y-6">
+                  {events.map((ev, i) => {
+                    const isLatest = i === 0;
+                    return (
+                      <li key={ev.id || `${ev.status}-${ev.occurred_at}-${i}`} className="pl-6 relative">
+                        <span
+                          className={`absolute -left-[11px] top-0.5 flex items-center justify-center w-5 h-5 rounded-full border-2 border-card ${
+                            isLatest
+                              ? 'bg-brand-orange text-white'
+                              : 'bg-emerald-500 text-white'
+                          }`}
+                        >
+                          {ev.status === 'DELIVERED' ? (
+                            <CheckCircle2 className="w-3 h-3" />
+                          ) : (
+                            <MapPin className="w-3 h-3" />
+                          )}
+                        </span>
+
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-bold uppercase tracking-wider text-primary">
+                              {formatStatus(ev.status)}
+                            </p>
+                            {ev.location_label && (
+                              <p className="text-sm text-secondary mt-0.5">{ev.location_label}</p>
+                            )}
+                          </div>
+                          <time className="text-xs text-secondary">
+                            {formatEventTime(ev.occurred_at || ev.created_at)}
+                          </time>
+                        </div>
+
+                        {ev.notes && <p className="mt-1 text-xs text-secondary/90">{ev.notes}</p>}
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </div>
