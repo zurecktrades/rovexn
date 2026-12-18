@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg-page: #F8FAFC;
+  --bg-card: #FFFFFF;
+  --bg-secondary: #F1F5F9;
+  --text-primary: #0F172A;
+  --text-secondary: #64748B;
+  --border-color: #E2E8F0;
+  --btn-primary: #071B49;
+  --btn-accent: #FF6900;
+}
+
+.dark {
+  --bg-page: #050D20;
+  --bg-card: #0D1B35;
+  --bg-secondary: #122440;
+  --text-primary: #F8FAFC;
+  --text-secondary: #A3B1C6;
+  --border-color: #263750;
+  --btn-primary: #071B49;
+  --btn-accent: #FF6900;
+}
+
+body {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family:'Lucida Sans', 'Lucida Sans Regular', 'Lucida Grande', 'Lucida Sans Unicode', Geneva, Verdana, sans-serif;
+}
+
+
+:root {
+  font: 18px/145% var(--sans);
+  @media (max-width: 1024px) {
+    font-size: 16px;
+  }
+}
