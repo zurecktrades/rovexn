@@ -3,6 +3,8 @@ import { Printer, X, Package } from 'lucide-react';
 export default function WaybillModal({ shipment, onClose }) {
   if (!shipment) return null;
 
+  const paymentStatus = (shipment.payment_status || 'unpaid').toUpperCase();
+
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
       <div className="w-full max-w-xl rounded-2xl bg-card border border-line overflow-hidden shadow-xl">
@@ -40,6 +42,9 @@ export default function WaybillModal({ shipment, onClose }) {
             <div className="text-right">
               <p className="text-[11px] uppercase text-slate-500 font-semibold">Tracking #</p>
               <p className="font-mono text-lg font-bold text-[#FF6900]">{shipment.tracking_number}</p>
+              <p className="text-[10px] font-semibold uppercase text-slate-500 mt-0.5">
+                Payment: {paymentStatus}
+              </p>
             </div>
           </div>
 

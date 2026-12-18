@@ -51,6 +51,29 @@ const getPaymentBadge = (status) => {
   };
 };
 
+const normalizeShipment = (raw) => {
+  if (!raw) return null;
+
+  const originCoords =
+    raw.origin_coords ||
+    (typeof raw.origin_lat === 'number' && typeof raw.origin_lng === 'number'
+      ? { lat: raw.origin_lat, lng: raw.origin_lng }
+      : null);
+
+  const destinationCoords =
+    raw.destination_coords ||
+    (typeof raw.destination_lat === 'number' && typeof raw.destination_lng === 'number'
+      ? { lat: raw.destination_lat, lng: raw.destination_lng }
+      : null);
+
+  return {
+    ...raw,
+    origin_coords: originCoords,
+    destination_coords: destinationCoords,
+    events: Array.isArray(raw.events) ? raw.events : [],
+  };
+};
+
 export default function TrackPage() {
   const { trackingNumber } = useParams();
   const navigate = useNavigate();
@@ -80,7 +103,7 @@ export default function TrackPage() {
       if (error || !data) {
         setNotFound(true);
       } else {
-        setShipment(data);
+        setShipment(normalizeShipment(data));
       }
       setLoading(false);
     };
@@ -109,7 +132,7 @@ export default function TrackPage() {
     }
   };
 
-  const events = Array.isArray(shipment?.events) ? shipment.events : [];
+  const events = shipment?.events || [];
   const isDelivered = shipment?.current_status === 'DELIVERED';
   const currentStepIndex = shipment ? STATUS_STEPS.indexOf(shipment.current_status) : -1;
   const paymentBadge = getPaymentBadge(shipment?.payment_status);

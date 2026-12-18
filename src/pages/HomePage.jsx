@@ -25,10 +25,10 @@ export default function HomePage() {
             Fast • Reliable • Tracked End-to-End
           </span>
           <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight leading-tight">
-            Ship smarter across the US with <span className="text-brand-orange">Rovexn</span>
+            Ship smarter with <span className="text-brand-orange">Rovexn</span>
           </h1>
           <p className="mt-4 text-slate-300 text-base sm:text-lg max-w-2xl mx-auto">
-            Book shipments, print waybills, and follow every parcel scan in real time from pickup to proof of delivery.
+            Book shipments, print waybills, and follow every parcel scan in real time from intake to delivery.
           </p>
 
           {/* Instant Tracking Bar */}
@@ -42,7 +42,7 @@ export default function HomePage() {
                 type="text"
                 value={trackingInput}
                 onChange={(e) => setTrackingInput(e.target.value)}
-                placeholder="Enter tracking number (e.g. RVX-849201)"
+                placeholder="Enter tracking number (e.g. RVXN-849201Z)"
                 className="w-full pl-10 pr-3 py-3 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none"
               />
             </div>
@@ -63,17 +63,17 @@ export default function HomePage() {
           {
             icon: Truck,
             title: 'Express & Standard',
-            desc: 'Clear zone-based pricing with upfront ETAs for every domestic shipment.',
+            desc: 'Clear route-based pricing with upfront estimates for domestic and cross-border lanes.',
           },
           {
             icon: Clock,
             title: 'Live Scan Timeline',
-            desc: 'Real-time milestone updates from label creation to final doorstep delivery.',
+            desc: 'Real-time milestone updates from label creation to final hub and doorstep delivery.',
           },
           {
             icon: ShieldCheck,
-            title: 'Proof of Delivery',
-            desc: 'Every completed delivery includes recipient confirmation and photo proof.',
+            title: 'Crypto-Ready Checkout',
+            desc: 'Lock in payment windows, generate printable waybills, and monitor settlement status.',
           },
         ].map(({ icon: Icon, title, desc }) => (
           <div

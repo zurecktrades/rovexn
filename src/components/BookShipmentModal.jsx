@@ -55,7 +55,7 @@ export default function BookShipmentModal({ open, onClose, onCreated }) {
   const [step, setStep] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
-  const [draftTracking] = useState(() => generateTrackingNumber('RVXN'));
+  const [draftTracking, setDraftTracking] = useState(() => generateTrackingNumber('RVXN'));
   const [form, setForm] = useState(INITIAL_FORM);
 
   useEffect(() => {
@@ -120,7 +120,6 @@ export default function BookShipmentModal({ open, onClose, onCreated }) {
   };
 
   const canReachStep = (targetIdx) => {
-    if (targetIdx <= step) return true;
     for (let i = 0; i < targetIdx; i += 1) {
       if (!isStepComplete(i)) return false;
     }
@@ -152,10 +151,12 @@ export default function BookShipmentModal({ open, onClose, onCreated }) {
   const finalizeBooking = async (cryptoMetaOverride = null) => {
     const cryptoMeta = cryptoMetaOverride || form.pending_crypto_meta;
 
-    if (!isStepComplete(0)) {
-      setError(getStepError(0));
-      setStep(0);
-      return;
+    for (let i = 0; i < 5; i += 1) {
+      if (!isStepComplete(i)) {
+        setError(getStepError(i));
+        setStep(i);
+        return;
+      }
     }
     if (!cryptoMeta?.address) {
       setError('Please confirm your crypto network to unlock the deposit address first.');
@@ -238,6 +239,7 @@ export default function BookShipmentModal({ open, onClose, onCreated }) {
 
       await onCreated?.(shipment);
       setForm(INITIAL_FORM);
+      setDraftTracking(generateTrackingNumber('RVXN'));
       onClose();
     } catch (err) {
       setError(err.message || 'Could not finalize shipment.');
@@ -348,7 +350,7 @@ export default function BookShipmentModal({ open, onClose, onCreated }) {
                             sender_coords: { lat: item.lat, lng: item.lng },
                           }))
                         }
-                        placeholder="Origin street address, city, postal code"
+                        placeholder="Origin street address, city, state/country"
                       />
                     </div>
                     <input
