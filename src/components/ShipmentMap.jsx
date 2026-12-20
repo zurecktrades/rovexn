@@ -11,8 +11,12 @@ const toCoordPair = (lat, lng) => {
   const nLng = Number(lng);
   if (!Number.isFinite(nLat) || !Number.isFinite(nLng)) return null;
   if (nLat === 0 && nLng === 0) return null;
+  if (Math.abs(nLat) > 90 || Math.abs(nLng) > 180) return null;
   return [nLng, nLat];
 };
+
+const sameCoord = (a, b) =>
+  a && b && Math.abs(a[0] - b[0]) < 1e-4 && Math.abs(a[1] - b[1]) < 1e-4;
 
 export default function ShipmentMap({ shipment }) {
   const mapContainerRef = useRef(null);
@@ -29,37 +33,59 @@ export default function ShipmentMap({ shipment }) {
 
     const buildAndMount = async () => {
       const orderedEvents = [...(shipment.events || [])].reverse();
-      const waypoints = [];
 
-      let origin = shipment.origin_coords
+      const storedOrigin = shipment.origin_coords
         ? toCoordPair(shipment.origin_coords.lat, shipment.origin_coords.lng)
         : toCoordPair(shipment.origin_lat, shipment.origin_lng);
 
-      let destination = shipment.destination_coords
+      const storedDest = shipment.destination_coords
         ? toCoordPair(shipment.destination_coords.lat, shipment.destination_coords.lng)
         : toCoordPair(shipment.destination_lat, shipment.destination_lng);
 
-      // Fallback geocode for older shipments saved without lat/lng
-      const originQuery = shipment.origin_zone || shipment.sender_address;
-      const destQuery = shipment.destination_zone || shipment.receiver_address;
+      const originQuery = (
+        shipment.origin_port ||
+        shipment.origin_zone ||
+        shipment.sender_address ||
+        ''
+      ).trim();
+      const destQuery = (
+        shipment.destination_port ||
+        shipment.destination_zone ||
+        shipment.receiver_address ||
+        ''
+      ).trim();
 
-      if (!origin && originQuery) {
+      let origin = storedOrigin;
+      let destination = storedDest;
+
+      // Re-resolve when address text is present so edits outside the US update the map
+      if (originQuery) {
         const resolved = await resolveLocation(originQuery);
-        if (resolved) origin = toCoordPair(resolved.lat, resolved.lng);
+        const resolvedPair = resolved ? toCoordPair(resolved.lat, resolved.lng) : null;
+        if (resolvedPair) origin = resolvedPair;
       }
-      if (!destination && destQuery) {
+
+      if (destQuery) {
         const resolved = await resolveLocation(destQuery);
-        if (resolved) destination = toCoordPair(resolved.lat, resolved.lng);
+        const resolvedPair = resolved ? toCoordPair(resolved.lat, resolved.lng) : null;
+        if (resolvedPair) destination = resolvedPair;
       }
 
       if (cancelled || !mapContainerRef.current) return;
 
+      const waypoints = [];
       if (origin) waypoints.push(origin);
+
       for (const ev of orderedEvents) {
         const pt = toCoordPair(ev.lat, ev.lng);
-        if (pt) waypoints.push(pt);
+        if (pt && !sameCoord(pt, waypoints[waypoints.length - 1])) {
+          waypoints.push(pt);
+        }
       }
-      if (destination) waypoints.push(destination);
+
+      if (destination && !sameCoord(destination, waypoints[waypoints.length - 1])) {
+        waypoints.push(destination);
+      }
 
       if (waypoints.length === 0) {
         setMapError('Coordinates are not available yet for this shipment route.');
@@ -75,14 +101,16 @@ export default function ShipmentMap({ shipment }) {
         container: mapContainerRef.current,
         style: styleUrl,
         center: waypoints[0],
-        zoom: 5,
+        zoom: 3,
       });
 
       mapRef.current = map;
 
       map.on('error', (e) => {
         if (!cancelled) {
-          setMapError(e?.error?.message || 'Unable to load Mapbox tiles. Check token URL restrictions.');
+          setMapError(
+            e?.error?.message || 'Unable to load Mapbox tiles. Check token URL restrictions.'
+          );
         }
       });
 
@@ -104,11 +132,15 @@ export default function ShipmentMap({ shipment }) {
 
         let routeCoords = waypoints;
 
-        if (waypoints.length >= 2) {
+        if (waypoints.length >= 2 && shipment.transport_mode === 'road') {
           try {
             const sampled =
               waypoints.length > 10
-                ? [waypoints[0], ...waypoints.slice(1, -1).slice(-8), waypoints[waypoints.length - 1]]
+                ? [
+                    waypoints[0],
+                    ...waypoints.slice(1, -1).slice(-8),
+                    waypoints[waypoints.length - 1],
+                  ]
                 : waypoints;
             const coordsParam = sampled.map((c) => `${c[0]},${c[1]}`).join(';');
             const res = await fetch(
@@ -118,7 +150,7 @@ export default function ShipmentMap({ shipment }) {
             const geometry = data.routes?.[0]?.geometry?.coordinates;
             if (geometry?.length) routeCoords = geometry;
           } catch {
-            // Keep straight/hub segment fallback
+            // Keep hub segment fallback
           }
         }
 

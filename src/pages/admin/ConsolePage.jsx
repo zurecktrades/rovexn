@@ -12,6 +12,7 @@ import {
   Coins,
   Package,
   Plus,
+  Trash2,
 } from 'lucide-react';
 import Navbar from '../../components/Navbar';
 import WaybillModal from '../../components/WaybillModal';
@@ -33,6 +34,7 @@ const PAYMENT_FILTERS = ['ALL', 'UNPAID', 'CONFIRMING', 'PAID'];
 
 const INITIAL_SCAN_FORM = {
   status: 'PICKED_UP',
+  occurred_at_local: '',
   transport_mode: 'air',
   package_type: 'Consignment Box',
   origin_port: '',
@@ -101,6 +103,9 @@ export default function ConsolePage() {
   const [manualForm, setManualForm] = useState(INITIAL_MANUAL_FORM);
   const [creating, setCreating] = useState(false);
 
+  const [shipmentToDelete, setShipmentToDelete] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
   const [verifyingId, setVerifyingId] = useState(null);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -148,13 +153,14 @@ export default function ConsolePage() {
 
   const handleCreateShipment = async (e) => {
     e.preventDefault();
+    if (creating) return;
     setCreating(true);
     setError('');
     setFeedback('');
 
     try {
-      const trackingNumber =
-        manualForm.tracking_number.trim().toUpperCase() || generateTrackingNumber('RVXN');
+      const userEnteredTracking = manualForm.tracking_number.trim().toUpperCase();
+      let trackingNumber = userEnteredTracking || generateTrackingNumber('RVXN');
 
       const [originGeo, destGeo] = await Promise.all([
         resolveLocation(manualForm.sender_address.trim()),
@@ -170,8 +176,7 @@ export default function ConsolePage() {
       const nextCustomsStatus =
         manualForm.current_status === 'CUSTOMS_HOLD' ? 'held' : manualForm.customs_status;
 
-      const shipmentPayload = {
-        tracking_number: trackingNumber,
+      const basePayload = {
         customer_id: manualForm.customer_id || null,
         sender_name: manualForm.sender_name.trim(),
         sender_phone: manualForm.sender_phone.trim(),
@@ -203,11 +208,30 @@ export default function ConsolePage() {
         ...(backdatedIso ? { created_at: backdatedIso, updated_at: backdatedIso } : {}),
       };
 
-      const { data: created, error: insErr } = await supabase
-        .from('shipments')
-        .insert(shipmentPayload)
-        .select()
-        .single();
+      let created = null;
+      let insErr = null;
+
+      for (let attempt = 0; attempt < 4; attempt += 1) {
+        const res = await supabase
+          .from('shipments')
+          .insert({ ...basePayload, tracking_number: trackingNumber })
+          .select()
+          .single();
+
+        created = res.data;
+        insErr = res.error;
+
+        if (!insErr) break;
+        if (insErr.code !== '23505') break;
+
+        if (userEnteredTracking && attempt === 0) {
+          throw new Error(
+            `Tracking number ${trackingNumber} already exists. Click "New" to generate another.`
+          );
+        }
+
+        trackingNumber = generateTrackingNumber('RVXN');
+      }
 
       if (insErr) throw insErr;
 
@@ -230,9 +254,9 @@ export default function ConsolePage() {
           manualForm.initial_notes.trim() ||
           (nextCustomsStatus === 'held'
             ? manualForm.customs_note.trim() || 'Manually entered under customs hold.'
-            : 'Picked up and logged by Rovexn dispatch.'),
+            : 'Picked up package.'),
         created_by: user?.id ?? null,
-        ...(backdatedIso ? { occurred_at: backdatedIso, created_at: backdatedIso } : {}),
+        ...(backdatedIso ? { occurred_at: backdatedIso } : {}),
       });
 
       if (evErr) throw evErr;
@@ -258,6 +282,7 @@ export default function ConsolePage() {
 
     setScanForm({
       status: normalizedStatus,
+      occurred_at_local: '',
       transport_mode: shipment.transport_mode || 'air',
       package_type: shipment.package_type || 'Consignment Box',
       origin_port: shipment.origin_port || shipment.origin_zone || '',
@@ -289,6 +314,7 @@ export default function ConsolePage() {
 
       const parsedLat = scanForm.lat !== '' ? Number(scanForm.lat) : null;
       const parsedLng = scanForm.lng !== '' ? Number(scanForm.lng) : null;
+      const backdatedScanIso = toIsoOrNull(scanForm.occurred_at_local);
 
       const { error: updErr } = await supabase
         .from('shipments')
@@ -303,7 +329,10 @@ export default function ConsolePage() {
           customs_location: scanForm.customs_location.trim() || null,
           customs_note: scanForm.customs_note.trim() || null,
           delivered_at:
-            scanForm.status === 'DELIVERED' ? new Date().toISOString() : activeShipment.delivered_at,
+            scanForm.status === 'DELIVERED'
+              ? backdatedScanIso || new Date().toISOString()
+              : activeShipment.delivered_at,
+          ...(backdatedScanIso ? { updated_at: backdatedScanIso } : {}),
         })
         .eq('id', activeShipment.id);
 
@@ -328,6 +357,7 @@ export default function ConsolePage() {
             ? scanForm.customs_note.trim() || 'Held at customs for inspection.'
             : `Updated to ${scanForm.status.replaceAll('_', ' ')}.`),
         created_by: user?.id ?? null,
+        ...(backdatedScanIso ? { occurred_at: backdatedScanIso } : {}),
       });
 
       if (evErr) throw evErr;
@@ -339,6 +369,44 @@ export default function ConsolePage() {
       setError(err.message || 'Could not save scan update.');
     } finally {
       setSavingScan(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!shipmentToDelete || deleting) return;
+
+    setDeleting(true);
+    setError('');
+    setFeedback('');
+
+    try {
+      const target = shipmentToDelete;
+
+      const { error: evDelErr } = await supabase
+        .from('tracking_events')
+        .delete()
+        .eq('shipment_id', target.id);
+      if (evDelErr) throw evDelErr;
+
+      const { error: payDelErr } = await supabase
+        .from('shipment_payments')
+        .delete()
+        .eq('shipment_id', target.id);
+      if (payDelErr) throw payDelErr;
+
+      const { error: shipDelErr } = await supabase
+        .from('shipments')
+        .delete()
+        .eq('id', target.id);
+      if (shipDelErr) throw shipDelErr;
+
+      setFeedback(`Deleted tracking record ${target.tracking_number}.`);
+      setShipmentToDelete(null);
+      await loadConsoleData();
+    } catch (err) {
+      setError(err.message || 'Could not delete shipment.');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -522,9 +590,8 @@ export default function ConsolePage() {
                 <thead className="bg-surface border-b border-line text-xs uppercase text-secondary">
                   <tr>
                     <th className="py-3 px-4">Tracking #</th>
-                    <th className="py-3 px-4">Mode &amp; Ports</th>
+                    <th className="py-3 px-4">Mode</th>
                     <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Payment</th>
                     <th className="py-3 px-4 text-right">Operations</th>
                   </tr>
                 </thead>
@@ -532,7 +599,6 @@ export default function ConsolePage() {
                   {filtered.map((s) => {
                     const isHeld = s.customs_status === 'held' || s.current_status === 'CUSTOMS_HOLD';
                     const payStatus = (s.payment_status || 'unpaid').toLowerCase();
-                    const paymentRow = paymentsByShipment[s.id];
                     const displayStatus =
                       s.current_status === 'CREATED' ? 'PICKED_UP' : s.current_status;
 
@@ -568,22 +634,6 @@ export default function ConsolePage() {
                             {isHeld ? 'HELD AT CUSTOMS' : displayStatus.replaceAll('_', ' ')}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 text-xs">
-                          <span
-                            className={`px-2.5 py-1 rounded-full font-semibold uppercase ${
-                              payStatus === 'paid'
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                                : 'bg-surface border border-line text-secondary'
-                            }`}
-                          >
-                            {payStatus}
-                          </span>
-                          {paymentRow?.tx_hash && (
-                            <p className="font-mono text-[11px] text-secondary mt-1 truncate max-w-[140px]">
-                              {paymentRow.tx_hash}
-                            </p>
-                          )}
-                        </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="inline-flex items-center gap-1.5">
                             <button
@@ -591,7 +641,7 @@ export default function ConsolePage() {
                               onClick={() => openScanModal(s)}
                               className="px-3 py-1.5 rounded-lg bg-brand-navy text-white text-xs font-semibold hover:opacity-95"
                             >
-                              Scan / Customs
+                              Update
                             </button>
                             {payStatus !== 'paid' && (
                               <button
@@ -623,6 +673,18 @@ export default function ConsolePage() {
                             >
                               <Printer className="w-4 h-4" />
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setError('');
+                                setFeedback('');
+                                setShipmentToDelete(s);
+                              }}
+                              className="p-2 rounded-lg border border-red-500/30 text-red-600 dark:text-red-400 hover:bg-red-500/10"
+                              title="Delete tracking record"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
                         </td>
                       </tr>
@@ -634,6 +696,68 @@ export default function ConsolePage() {
           )}
         </div>
       </main>
+
+      {shipmentToDelete && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-2xl bg-card border border-line shadow-2xl overflow-hidden">
+            <div className="px-6 py-4 border-b border-line flex items-center justify-between">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-red-600 dark:text-red-400">
+                  Destructive Action
+                </p>
+                <h2 className="text-lg font-bold text-primary">Delete Tracking Record?</h2>
+              </div>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setShipmentToDelete(null)}
+                className="p-2 rounded-lg border border-line text-secondary hover:text-primary disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-3 text-sm">
+              <p className="text-secondary">
+                This permanently removes the shipment, its tracking scan history, and linked payment records.
+              </p>
+              <div className="p-3.5 rounded-xl bg-surface border border-line space-y-1">
+                <p className="font-mono font-semibold text-primary">
+                  {shipmentToDelete.tracking_number}
+                </p>
+                <p className="text-xs text-secondary">
+                  Recipient: {shipmentToDelete.receiver_name || 'N/A'}
+                </p>
+                <p className="text-xs text-secondary">
+                  Route: {shipmentToDelete.origin_port || shipmentToDelete.origin_zone} →{' '}
+                  {shipmentToDelete.destination_port || shipmentToDelete.destination_zone}
+                </p>
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-line flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setShipmentToDelete(null)}
+                className="px-4 py-2 rounded-lg border border-line text-sm text-secondary hover:text-primary disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-700 text-white text-sm font-semibold flex items-center gap-2 disabled:opacity-50"
+              >
+                {deleting && <Loader2 className="w-4 h-4 animate-spin" />}
+                <Trash2 className="w-4 h-4" />
+                Delete Record
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {createOpen && (
         <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4 overflow-y-auto">
@@ -661,12 +785,31 @@ export default function ConsolePage() {
               <div className="grid sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-secondary mb-1">Tracking #</label>
-                  <input
-                    required
-                    value={manualForm.tracking_number}
-                    onChange={(e) => setManualForm((p) => ({ ...p, tracking_number: e.target.value }))}
-                    className="w-full px-3 py-2.5 rounded-lg bg-surface border border-line font-mono text-primary"
-                  />
+                  <div className="flex gap-1.5">
+                    <input
+                      required
+                      value={manualForm.tracking_number}
+                      onChange={(e) =>
+                        setManualForm((p) => ({
+                          ...p,
+                          tracking_number: e.target.value.toUpperCase(),
+                        }))
+                      }
+                      className="w-full px-3 py-2.5 rounded-lg bg-surface border border-line font-mono text-primary"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setManualForm((p) => ({
+                          ...p,
+                          tracking_number: generateTrackingNumber('RVXN'),
+                        }))
+                      }
+                      className="px-3 py-2 rounded-lg border border-line bg-card text-xs font-semibold text-secondary hover:text-primary shrink-0"
+                    >
+                      New
+                    </button>
+                  </div>
                 </div>
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-semibold text-secondary mb-1">
@@ -940,6 +1083,25 @@ export default function ConsolePage() {
             </div>
 
             <div className="p-6 space-y-4 text-sm">
+              <div className="p-3.5 rounded-xl bg-surface border border-line grid sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-secondary mb-1">
+                    Backdate Scan At (optional)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={scanForm.occurred_at_local}
+                    onChange={(e) =>
+                      setScanForm((p) => ({ ...p, occurred_at_local: e.target.value }))
+                    }
+                    className="w-full px-3 py-2 rounded-lg bg-card border border-line text-primary"
+                  />
+                </div>
+                <div className="flex items-end text-xs text-secondary pb-1">
+                  Leave blank to record this scan using the current date and time.
+                </div>
+              </div>
+
               <div className="grid sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-secondary mb-1">Scan Status</label>
@@ -976,7 +1138,7 @@ export default function ConsolePage() {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-secondary mb-1">ETA</label>
+                  <label className="block text-xs font-semibold text-secondary mb-1">Expected Arrival Date</label>
                   <input
                     type="date"
                     value={scanForm.estimated_arrival}
@@ -1122,7 +1284,7 @@ export default function ConsolePage() {
               >
                 {savingScan && <Loader2 className="w-4 h-4 animate-spin" />}
                 <MapPin className="w-4 h-4" />
-                Save Scan &amp; Update
+                Save Update
               </button>
             </div>
           </form>

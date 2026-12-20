@@ -18,8 +18,9 @@ import {
   Clock3,
   CalendarDays,
   ArrowRight,
-  PackageCheck,
   RefreshCw,
+  User,
+  Phone,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import Navbar from '../components/Navbar';
@@ -246,8 +247,6 @@ export default function TrackPage() {
           variants={pageMotion}
           className="mx-auto max-w-3xl text-center"
         >
-          
-          
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-primary sm:text-4xl">
             Track your shipment
           </h1>
@@ -395,6 +394,9 @@ export default function TrackPage() {
                     <span className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${statusColor}`}>
                       {statusLabel}
                     </span>
+                    <span className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${paymentBadge.className}`}>
+                      {paymentBadge.label}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -490,6 +492,60 @@ export default function TrackPage() {
                   <p className="mt-0.5 text-xs text-secondary">
                     {shipment.service_level || 'Standard service'}
                     {shipment.package_type ? ` · ${shipment.package_type}` : ''}
+                  </p>
+                </div>
+              </div>
+            </motion.section>
+
+            <motion.section variants={pageMotion} className="grid gap-4 md:grid-cols-2">
+              <div className="rounded-2xl border border-line bg-card p-5 sm:p-6">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-brand-orange">
+                    <User className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
+                      Sender details
+                    </p>
+                    <h3 className="mt-0.5 font-bold text-primary">
+                      {shipment.sender_name || '—'}
+                    </h3>
+                  </div>
+                </div>
+                <div className="mt-4 space-y-2 border-t border-line pt-4 text-sm text-secondary">
+                  <p className="flex items-center gap-2">
+                    <Phone className="h-4 w-4 shrink-0 text-slate-400" />
+                    <span>{shipment.sender_phone || '—'}</span>
+                  </p>
+                  <p className="flex items-start gap-2">
+                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                    <span>{shipment.sender_address || '—'}</span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-line bg-card p-5 sm:p-6">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50 text-brand-orange">
+                    <User className="h-5 w-5" />
+                  </div>
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-wider text-secondary">
+                      Receiver details
+                    </p>
+                    <h3 className="mt-0.5 font-bold text-primary">
+                      {shipment.receiver_name || '—'}
+                    </h3>
+                  </div>
+                </div>
+                <div className="mt-4 space-y-2 border-t border-line pt-4 text-sm text-secondary">
+                  <p className="flex items-center gap-2">
+                    <Phone className="h-4 w-4 shrink-0 text-slate-400" />
+                    <span>{shipment.receiver_phone || '—'}</span>
+                  </p>
+                  <p className="flex items-start gap-2">
+                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                    <span>{shipment.receiver_address || '—'}</span>
                   </p>
                 </div>
               </div>
@@ -644,18 +700,7 @@ export default function TrackPage() {
                                 </span>
                               )}
                             </p>
-                            {(event.from_location || event.to_location) && (
-                              <p className="mt-1 text-xs font-semibold text-brand-orange">
-                                {event.from_location || 'Origin'} →{' '}
-                                {event.to_location || event.location_label || 'Destination'}
-                              </p>
-                            )}
-                            {event.location_label && !event.from_location && !event.to_location && (
-                              <p className="mt-1 flex items-center gap-1 text-xs text-secondary">
-                                <MapPin className="h-3 w-3" />
-                                {event.location_label}
-                              </p>
-                            )}
+                          
                           </div>
                           <time className="shrink-0 text-xs text-secondary">
                             {formatEventTime(event.occurred_at || event.created_at)}
