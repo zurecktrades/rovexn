@@ -9,6 +9,11 @@ import {
   Loader2,
   Copy,
   Check,
+  Plane,
+  Ship,
+  Truck,
+  ShieldAlert,
+  Navigation,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import Navbar from '../components/Navbar';
@@ -49,6 +54,13 @@ const getPaymentBadge = (status) => {
     label: normalized.toUpperCase(),
     className: 'bg-surface text-secondary border border-line',
   };
+};
+
+const getModeMeta = (mode) => {
+  const m = (mode || 'air').toLowerCase();
+  if (m === 'sea') return { label: 'Sea Freight', Icon: Ship };
+  if (m === 'road') return { label: 'Road Freight', Icon: Truck };
+  return { label: 'Air Freight', Icon: Plane };
 };
 
 const normalizeShipment = (raw) => {
@@ -133,9 +145,24 @@ export default function TrackPage() {
   };
 
   const events = shipment?.events || [];
+  const latestEvent = events[0] || null;
   const isDelivered = shipment?.current_status === 'DELIVERED';
-  const currentStepIndex = shipment ? STATUS_STEPS.indexOf(shipment.current_status) : -1;
+  const isCustomsHeld =
+    shipment?.customs_status === 'held' || shipment?.current_status === 'CUSTOMS_HOLD';
+  const isException = shipment?.current_status === 'EXCEPTION';
+  const currentStepIndex = shipment
+    ? isCustomsHeld
+      ? 2
+      : STATUS_STEPS.indexOf(shipment.current_status)
+    : -1;
   const paymentBadge = getPaymentBadge(shipment?.payment_status);
+  const { label: modeLabel, Icon: ModeIcon } = getModeMeta(shipment?.transport_mode);
+
+  const headline = isCustomsHeld
+    ? 'Your package is temporarily held.'
+    : isDelivered
+    ? formatEventTime(shipment?.delivered_at || latestEvent?.occurred_at)
+    : shipment?.tracking_number;
 
   return (
     <div className="min-h-screen bg-page text-primary flex flex-col">
@@ -190,18 +217,16 @@ export default function TrackPage() {
         {/* Shipment Details */}
         {shipment && !loading && (
           <div className="mt-8 space-y-6">
-            {/* Summary + Status Header */}
+            {/* Hero Status Card */}
             <div className="p-6 rounded-2xl bg-card border border-line">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <span className="text-xs font-semibold uppercase tracking-wider text-secondary">
-                    {isDelivered ? 'Delivered' : 'Tracking Number'}
+                    Rovexn / Shipment {shipment.tracking_number}
                   </span>
-                  <div className="flex items-center gap-2 mt-0.5">
-                    <h2 className="text-2xl sm:text-3xl font-extrabold font-mono text-brand-navy dark:text-white">
-                      {isDelivered
-                        ? formatEventTime(shipment.delivered_at || events[0]?.occurred_at)
-                        : shipment.tracking_number}
+                  <div className="flex items-center gap-2 mt-1">
+                    <h2 className="text-2xl sm:text-3xl font-extrabold text-brand-navy dark:text-white">
+                      {headline}
                     </h2>
                     <button
                       type="button"
@@ -217,14 +242,9 @@ export default function TrackPage() {
                     </button>
                   </div>
 
-                  {isDelivered && (
-                    <p className="text-xs font-mono text-secondary mt-1">
-                      Tracking ID: <span className="text-primary">{shipment.tracking_number}</span>
-                    </p>
-                  )}
-
                   <p className="mt-1.5 text-sm text-secondary">
-                    {shipment.origin_zone} → {shipment.destination_zone} •{' '}
+                    {shipment.origin_port || shipment.origin_zone} →{' '}
+                    {shipment.destination_port || shipment.destination_zone} •{' '}
                     <span className="capitalize">{shipment.service_level}</span>
                   </p>
                 </div>
@@ -237,12 +257,14 @@ export default function TrackPage() {
                     className={`px-3 py-1 rounded-full text-xs font-semibold ${
                       isDelivered
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                        : shipment.current_status === 'EXCEPTION'
+                        : isCustomsHeld
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                        : isException
                         ? 'bg-red-500/15 text-red-700 dark:text-red-400'
                         : 'bg-brand-orange/15 text-brand-orange'
                     }`}
                   >
-                    {formatStatus(shipment.current_status)}
+                    {isCustomsHeld ? 'Held at customs' : formatStatus(shipment.current_status)}
                   </span>
                 </div>
               </div>
@@ -250,12 +272,16 @@ export default function TrackPage() {
               {/* Progress Stepper */}
               <div className="mt-8 grid grid-cols-5 gap-2">
                 {STATUS_STEPS.map((step, idx) => {
-                  const completed = currentStepIndex >= idx && shipment.current_status !== 'EXCEPTION';
+                  const completed = currentStepIndex >= idx && !isException;
                   return (
                     <div key={step} className="flex flex-col items-center text-center">
                       <div
                         className={`w-full h-2 rounded-full transition ${
-                          completed ? 'bg-brand-orange' : 'bg-surface'
+                          isCustomsHeld && idx === 2
+                            ? 'bg-amber-500'
+                            : completed
+                            ? 'bg-brand-orange'
+                            : 'bg-surface'
                         }`}
                       />
                       <span
@@ -263,7 +289,7 @@ export default function TrackPage() {
                           completed ? 'text-primary' : 'text-secondary'
                         }`}
                       >
-                        {formatStatus(step)}
+                        {isCustomsHeld && idx === 2 ? 'HELD AT CUSTOMS' : formatStatus(step)}
                       </span>
                     </div>
                   );
@@ -271,12 +297,112 @@ export default function TrackPage() {
               </div>
             </div>
 
+            {/* ETA + Action Required Bar */}
+            <div className="rounded-2xl bg-brand-navy text-white px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-wider text-slate-300">
+                  Estimated arrival
+                </p>
+                <p className="text-base font-bold mt-0.5">
+                  {shipment.estimated_arrival || 'Pending schedule'}
+                </p>
+              </div>
+              {isCustomsHeld && (
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-orange text-white text-xs font-semibold">
+                  <ShieldAlert className="w-3.5 h-3.5" />
+                  Action required
+                </span>
+              )}
+            </div>
+
+            {/* 3 Summary Info Cards */}
+            <div className="grid md:grid-cols-3 gap-4">
+              <div className="p-5 rounded-2xl bg-card border border-line space-y-2">
+                <div className="w-9 h-9 rounded-xl bg-surface flex items-center justify-center text-brand-orange">
+                  <MapPin className="w-4 h-4" />
+                </div>
+                <p className="text-xs font-semibold text-secondary">Current location</p>
+                <p className="font-bold text-primary text-sm">
+                  {isCustomsHeld
+                    ? shipment.customs_location || latestEvent?.location_label || 'Customs facility'
+                    : latestEvent?.location_label || shipment.origin_port || shipment.origin_zone}
+                </p>
+                <p className="text-xs text-secondary leading-relaxed">
+                  {isCustomsHeld
+                    ? shipment.customs_note ||
+                      latestEvent?.notes ||
+                      'Temporarily held pending customs verification and manifest inspection.'
+                    : latestEvent?.notes || 'Label created — awaiting next facility scan.'}
+                </p>
+              </div>
+
+              <div className="p-5 rounded-2xl bg-card border border-line space-y-2">
+                <div className="w-9 h-9 rounded-xl bg-surface flex items-center justify-center text-brand-orange">
+                  <ModeIcon className="w-4 h-4" />
+                </div>
+                <p className="text-xs font-semibold text-secondary">Package</p>
+                <p className="font-bold text-primary text-sm">{modeLabel}</p>
+                <p className="text-xs text-secondary">
+                  {shipment.package_type || 'Consignment Box'}
+                </p>
+              </div>
+
+              <div className="p-5 rounded-2xl bg-card border border-line space-y-2">
+                <div className="w-9 h-9 rounded-xl bg-surface flex items-center justify-center text-brand-orange">
+                  <Navigation className="w-4 h-4" />
+                </div>
+                <p className="text-xs font-semibold text-secondary">Route</p>
+                <p className="font-bold text-primary text-sm">
+                  {shipment.destination_port || shipment.destination_zone}
+                </p>
+                <p className="text-xs text-secondary">
+                  From {shipment.origin_port || shipment.origin_zone}
+                </p>
+              </div>
+            </div>
+
+            {/* Latest Shipment Update Strip */}
+            {latestEvent?.notes && (
+              <div className="p-5 rounded-2xl bg-card border border-line flex items-start gap-3">
+                <div className="w-9 h-9 rounded-full bg-brand-orange/15 text-brand-orange flex items-center justify-center shrink-0">
+                  {isCustomsHeld ? (
+                    <ShieldAlert className="w-4 h-4" />
+                  ) : (
+                    <Package className="w-4 h-4" />
+                  )}
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-secondary">
+                    Latest shipment update
+                  </p>
+                  <p className="text-sm font-medium text-primary mt-0.5 leading-relaxed">
+                    {latestEvent.notes}
+                  </p>
+                  {latestEvent.location_label && (
+                    <p className="text-xs text-secondary mt-1">{latestEvent.location_label}</p>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Hub-to-Hub Route Map */}
             <ShipmentMap shipment={shipment} />
 
-            {/* Vertical Event Timeline */}
+            {/* Journey Log / Vertical Event Timeline */}
             <div className="p-6 rounded-2xl bg-card border border-line">
-              <h3 className="text-lg font-semibold text-primary mb-5">Tracking History</h3>
+              <div className="flex items-baseline justify-between gap-2 mb-5">
+                <div>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-secondary">
+                    Journey Log
+                  </p>
+                  <h3 className="text-lg font-semibold text-primary">
+                    Every handoff, accounted for.
+                  </h3>
+                </div>
+                <span className="text-xs text-secondary">
+                  {events.length} {events.length === 1 ? 'update' : 'updates'}
+                </span>
+              </div>
 
               {events.length === 0 ? (
                 <div className="flex items-center gap-3 text-sm text-secondary">
@@ -287,37 +413,52 @@ export default function TrackPage() {
                 <ol className="relative ml-2.5 border-l-2 border-emerald-500/70 space-y-6">
                   {events.map((ev, i) => {
                     const isLatest = i === 0;
+                    const evHeld = ev.status === 'CUSTOMS_HOLD';
                     return (
                       <li key={ev.id || `${ev.status}-${ev.occurred_at}-${i}`} className="pl-6 relative">
                         <span
                           className={`absolute -left-[11px] top-0.5 flex items-center justify-center w-5 h-5 rounded-full border-2 border-card ${
-                            isLatest
+                            evHeld
+                              ? 'bg-amber-500 text-white'
+                              : isLatest
                               ? 'bg-brand-orange text-white'
                               : 'bg-emerald-500 text-white'
                           }`}
                         >
                           {ev.status === 'DELIVERED' ? (
                             <CheckCircle2 className="w-3 h-3" />
+                          ) : evHeld ? (
+                            <ShieldAlert className="w-3 h-3" />
                           ) : (
                             <MapPin className="w-3 h-3" />
                           )}
                         </span>
 
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <div>
-                            <p className="text-xs font-bold uppercase tracking-wider text-primary">
-                              {formatStatus(ev.status)}
-                            </p>
-                            {ev.location_label && (
-                              <p className="text-sm text-secondary mt-0.5">{ev.location_label}</p>
-                            )}
-                          </div>
+                          <p className="text-xs font-bold uppercase tracking-wider text-primary">
+                            {evHeld ? 'Held at customs' : formatStatus(ev.status)}
+                          </p>
                           <time className="text-xs text-secondary">
                             {formatEventTime(ev.occurred_at || ev.created_at)}
                           </time>
                         </div>
 
-                        {ev.notes && <p className="mt-1 text-xs text-secondary/90">{ev.notes}</p>}
+                        {(ev.from_location || ev.to_location) ? (
+                          <p className="text-xs font-semibold text-brand-orange mt-1">
+                            {ev.from_location || 'Origin'} →{' '}
+                            {ev.to_location || ev.location_label || 'Destination'}
+                          </p>
+                        ) : (
+                          ev.location_label && (
+                            <p className="text-sm text-secondary mt-0.5">{ev.location_label}</p>
+                          )
+                        )}
+
+                        {ev.notes && (
+                          <p className="mt-1.5 text-xs text-secondary/90 leading-relaxed">
+                            {ev.notes}
+                          </p>
+                        )}
                       </li>
                     );
                   })}
