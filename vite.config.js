@@ -7,41 +7,93 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'robots.txt', 'apple-touch-icon.png'],
+      includeAssets: [
+        'favicon.ico',
+        'og_image.png',
+        'Rovexn_lg.png',
+        'Rovexn_dg.png',
+        'ios/180.png',
+        'android/launchericon-192x192.png',
+        'android/launchericon-512x512.png',
+        'screenshots/desktop-track.png',
+        'screenshots/mobile-track.png',
+      ],
       manifest: {
-        name: 'Rovexn — Fast Shipping & Tracking',
+        name: 'Rovexn — Freight & Parcel Tracking',
         short_name: 'Rovexn',
-        description: 'Book shipments, calculate rates, and track parcels in real time.',
-        theme_color: '#071B49', // Deep Navy primary brand color
-        background_color: '#071B49',
-        display: 'standalone',
-        orientation: 'portrait',
+        description:
+          'Book shipments, print waybills, manage customs holds, and follow every air, sea, and road freight scan in real time.',
         start_url: '/',
+        scope: '/',
+        display: 'standalone',
+        background_color: '#071B49',
+        theme_color: '#071B49',
         icons: [
-          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' },
-          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png' },
-          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any maskable' }
+          {
+            src: '/android/launchericon-48x48.png',
+            sizes: '48x48',
+            type: 'image/png',
+          },
+          {
+            src: '/android/launchericon-72x72.png',
+            sizes: '72x72',
+            type: 'image/png',
+          },
+          {
+            src: '/android/launchericon-96x96.png',
+            sizes: '96x96',
+            type: 'image/png',
+          },
+          {
+            src: '/android/launchericon-144x144.png',
+            sizes: '144x144',
+            type: 'image/png',
+          },
+          {
+            src: '/android/launchericon-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/android/launchericon-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'any',
+          },
+          {
+            src: '/android/launchericon-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable',
+          },
+          {
+            src: '/ios/1024.png',
+            sizes: '1024x1024',
+            type: 'image/png',
+            purpose: 'any',
+          },
         ],
-        // Home-screen long-press shortcuts (huge UX win for riders/admins & customers)
-        shortcuts: [
-          { name: 'Track Parcel', url: '/track', icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }] },
-          { name: 'Admin Console', url: '/admin', icons: [{ src: '/pwa-192x192.png', sizes: '192x192' }] }
-        ]
+        screenshots: [
+          {
+            src: '/screenshots/desktop-track.png',
+            sizes: '1280x720',
+            type: 'image/png',
+            form_factor: 'wide',
+            label: 'Rovexn Hub-to-Hub Tracking & Customs Console',
+          },
+          {
+            src: '/screenshots/mobile-track.png',
+            sizes: '390x844',
+            type: 'image/png',
+            label: 'Rovexn Mobile Shipment Tracker',
+          },
+        ],
       },
       workbox: {
-        // Cache app shell & static assets; never cache Supabase auth/mutations aggressively
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webp}'],
-        runtimeCaching: [
-          {
-            urlPattern: /^https:\/\/.*\.supabase\.co\/rest\/v1\/rates.*/i,
-            handler: 'StaleWhileRevalidate',
-            options: {
-              cacheName: 'rates-cache',
-              expiration: { maxEntries: 20, maxAgeSeconds: 60 * 60 * 24 } // 24h
-            }
-          }
-        ]
-      }
-    })
-  ]
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest}'],
+        navigateFallbackDenylist: [/^\/api\//],
+      },
+    }),
+  ],
 });
