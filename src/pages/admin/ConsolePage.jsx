@@ -11,18 +11,20 @@ import {
   Loader2,
   Coins,
   Package,
+  Plus,
 } from 'lucide-react';
 import Navbar from '../../components/Navbar';
 import WaybillModal from '../../components/WaybillModal';
 import { supabase } from '../../lib/supabase';
 import { useAuthStore } from '../../store/useAuthStore';
+import { resolveLocation } from '../../lib/geocode';
+import { generateTrackingNumber } from '../../lib/pricing';
 
 const SCAN_STATUSES = [
-  'CREATED',
   'PICKED_UP',
+  'OUT_FOR_DELIVERY',
   'IN_TRANSIT',
   'CUSTOMS_HOLD',
-  'OUT_FOR_DELIVERY',
   'DELIVERED',
   'EXCEPTION',
 ];
@@ -30,7 +32,7 @@ const SCAN_STATUSES = [
 const PAYMENT_FILTERS = ['ALL', 'UNPAID', 'CONFIRMING', 'PAID'];
 
 const INITIAL_SCAN_FORM = {
-  status: 'IN_TRANSIT',
+  status: 'PICKED_UP',
   transport_mode: 'air',
   package_type: 'Consignment Box',
   origin_port: '',
@@ -47,10 +49,45 @@ const INITIAL_SCAN_FORM = {
   customs_note: '',
 };
 
+const INITIAL_MANUAL_FORM = {
+  tracking_number: '',
+  customer_id: '',
+  sender_name: '',
+  sender_phone: '',
+  sender_address: '',
+  receiver_name: '',
+  receiver_phone: '',
+  receiver_address: '',
+  transport_mode: 'air',
+  service_level: 'express',
+  package_type: 'Consignment Box',
+  origin_port: '',
+  destination_port: '',
+  weight_kg: '5',
+  dimensions_cm: '',
+  payment_status: 'paid',
+  current_status: 'PICKED_UP',
+  customs_status: 'none',
+  customs_location: '',
+  customs_note: '',
+  estimated_arrival: '',
+  created_at_local: '',
+  delivered_at_local: '',
+  initial_location_label: '',
+  initial_notes: '',
+};
+
+const toIsoOrNull = (localValue) => {
+  if (!localValue) return null;
+  const parsed = new Date(localValue);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+};
+
 export default function ConsolePage() {
   const user = useAuthStore((s) => s.user);
   const [shipments, setShipments] = useState([]);
   const [paymentsByShipment, setPaymentsByShipment] = useState({});
+  const [customers, setCustomers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
@@ -59,6 +96,11 @@ export default function ConsolePage() {
   const [activeShipment, setActiveShipment] = useState(null);
   const [scanForm, setScanForm] = useState(INITIAL_SCAN_FORM);
   const [savingScan, setSavingScan] = useState(false);
+
+  const [createOpen, setCreateOpen] = useState(false);
+  const [manualForm, setManualForm] = useState(INITIAL_MANUAL_FORM);
+  const [creating, setCreating] = useState(false);
+
   const [verifyingId, setVerifyingId] = useState(null);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -68,10 +110,12 @@ export default function ConsolePage() {
     setLoading(true);
     setError('');
 
-    const [{ data: shipRows, error: shipErr }, { data: payRows }] = await Promise.all([
-      supabase.from('shipments').select('*').order('created_at', { ascending: false }),
-      supabase.from('shipment_payments').select('*').order('created_at', { ascending: false }),
-    ]);
+    const [{ data: shipRows, error: shipErr }, { data: payRows }, { data: customerRows }] =
+      await Promise.all([
+        supabase.from('shipments').select('*').order('created_at', { ascending: false }),
+        supabase.from('shipment_payments').select('*').order('created_at', { ascending: false }),
+        supabase.from('profiles').select('id, full_name, phone, role').order('full_name'),
+      ]);
 
     if (shipErr) {
       setError(shipErr.message || 'Failed to load shipments.');
@@ -84,6 +128,7 @@ export default function ConsolePage() {
       if (!grouped[p.shipment_id]) grouped[p.shipment_id] = p;
     }
     setPaymentsByShipment(grouped);
+    setCustomers(customerRows || []);
     setLoading(false);
   }, []);
 
@@ -91,12 +136,128 @@ export default function ConsolePage() {
     loadConsoleData();
   }, [loadConsoleData]);
 
+  const openCreateModal = () => {
+    setError('');
+    setFeedback('');
+    setManualForm({
+      ...INITIAL_MANUAL_FORM,
+      tracking_number: generateTrackingNumber('RVXN'),
+    });
+    setCreateOpen(true);
+  };
+
+  const handleCreateShipment = async (e) => {
+    e.preventDefault();
+    setCreating(true);
+    setError('');
+    setFeedback('');
+
+    try {
+      const trackingNumber =
+        manualForm.tracking_number.trim().toUpperCase() || generateTrackingNumber('RVXN');
+
+      const [originGeo, destGeo] = await Promise.all([
+        resolveLocation(manualForm.sender_address.trim()),
+        resolveLocation(manualForm.receiver_address.trim()),
+      ]);
+
+      const backdatedIso = toIsoOrNull(manualForm.created_at_local);
+      const deliveredIso =
+        manualForm.current_status === 'DELIVERED'
+          ? toIsoOrNull(manualForm.delivered_at_local) || backdatedIso || new Date().toISOString()
+          : null;
+
+      const nextCustomsStatus =
+        manualForm.current_status === 'CUSTOMS_HOLD' ? 'held' : manualForm.customs_status;
+
+      const shipmentPayload = {
+        tracking_number: trackingNumber,
+        customer_id: manualForm.customer_id || null,
+        sender_name: manualForm.sender_name.trim(),
+        sender_phone: manualForm.sender_phone.trim(),
+        sender_address: manualForm.sender_address.trim(),
+        origin_zone: originGeo?.label || manualForm.sender_address.trim(),
+        origin_lat: originGeo?.lat ?? null,
+        origin_lng: originGeo?.lng ?? null,
+        receiver_name: manualForm.receiver_name.trim(),
+        receiver_phone: manualForm.receiver_phone.trim(),
+        receiver_address: manualForm.receiver_address.trim(),
+        destination_zone: destGeo?.label || manualForm.receiver_address.trim(),
+        destination_lat: destGeo?.lat ?? null,
+        destination_lng: destGeo?.lng ?? null,
+        transport_mode: manualForm.transport_mode,
+        service_level: manualForm.service_level,
+        package_type: manualForm.package_type.trim() || 'Consignment Box',
+        origin_port: manualForm.origin_port.trim() || originGeo?.label || null,
+        destination_port: manualForm.destination_port.trim() || destGeo?.label || null,
+        weight_kg: Number(manualForm.weight_kg || 0),
+        dimensions_cm: manualForm.dimensions_cm.trim() || null,
+        price_amount: 0,
+        payment_status: manualForm.payment_status,
+        current_status: manualForm.current_status,
+        customs_status: nextCustomsStatus,
+        customs_location: manualForm.customs_location.trim() || null,
+        customs_note: manualForm.customs_note.trim() || null,
+        estimated_arrival: manualForm.estimated_arrival || null,
+        delivered_at: deliveredIso,
+        ...(backdatedIso ? { created_at: backdatedIso, updated_at: backdatedIso } : {}),
+      };
+
+      const { data: created, error: insErr } = await supabase
+        .from('shipments')
+        .insert(shipmentPayload)
+        .select()
+        .single();
+
+      if (insErr) throw insErr;
+
+      const locationLabel =
+        manualForm.initial_location_label.trim() ||
+        manualForm.customs_location.trim() ||
+        manualForm.origin_port.trim() ||
+        originGeo?.label ||
+        manualForm.sender_address.trim();
+
+      const { error: evErr } = await supabase.from('tracking_events').insert({
+        shipment_id: created.id,
+        status: manualForm.current_status,
+        location_label: locationLabel,
+        from_location: manualForm.origin_port.trim() || originGeo?.label || null,
+        to_location: manualForm.destination_port.trim() || destGeo?.label || null,
+        lat: originGeo?.lat ?? null,
+        lng: originGeo?.lng ?? null,
+        notes:
+          manualForm.initial_notes.trim() ||
+          (nextCustomsStatus === 'held'
+            ? manualForm.customs_note.trim() || 'Manually entered under customs hold.'
+            : 'Picked up and logged by Rovexn dispatch.'),
+        created_by: user?.id ?? null,
+        ...(backdatedIso ? { occurred_at: backdatedIso, created_at: backdatedIso } : {}),
+      });
+
+      if (evErr) throw evErr;
+
+      setFeedback(`Created shipment ${created.tracking_number}.`);
+      setCreateOpen(false);
+      await loadConsoleData();
+    } catch (err) {
+      setError(err.message || 'Could not create shipment.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
   const openScanModal = (shipment) => {
     setError('');
     setFeedback('');
     setActiveShipment(shipment);
+    const normalizedStatus =
+      shipment.current_status === 'CREATED'
+        ? 'PICKED_UP'
+        : shipment.current_status || 'PICKED_UP';
+
     setScanForm({
-      status: shipment.current_status || 'IN_TRANSIT',
+      status: normalizedStatus,
       transport_mode: shipment.transport_mode || 'air',
       package_type: shipment.package_type || 'Consignment Box',
       origin_port: shipment.origin_port || shipment.origin_zone || '',
@@ -253,16 +414,26 @@ export default function ConsolePage() {
           <div>
             <h1 className="text-2xl sm:text-3xl font-bold text-primary">Rovexn Admin Console</h1>
             <p className="text-sm text-secondary mt-0.5">
-              Post freight scans, manage customs holds, verify crypto deposits, and print waybills.
+              Create shipments, post freight scans, manage customs holds, verify crypto deposits, and print waybills.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={loadConsoleData}
-            className="px-4 py-2 rounded-xl border border-line bg-card text-sm font-semibold text-primary hover:bg-surface"
-          >
-            Refresh Queue
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={loadConsoleData}
+              className="px-4 py-2 rounded-xl border border-line bg-card text-sm font-semibold text-primary hover:bg-surface"
+            >
+              Refresh Queue
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="px-4 py-2 rounded-xl bg-brand-orange hover:bg-brand-orange-hover text-white text-sm font-semibold flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" />
+              Add Shipment
+            </button>
+          </div>
         </div>
 
         {feedback && (
@@ -276,7 +447,6 @@ export default function ConsolePage() {
           </div>
         )}
 
-        {/* KPI Cards */}
         <div className="grid sm:grid-cols-3 gap-4">
           <div className="p-5 rounded-2xl bg-card border border-line flex items-center justify-between">
             <div>
@@ -301,7 +471,6 @@ export default function ConsolePage() {
           </div>
         </div>
 
-        {/* Filters */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[240px] max-w-md">
             <Search className="w-4 h-4 text-secondary absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -342,7 +511,6 @@ export default function ConsolePage() {
           </div>
         </div>
 
-        {/* Queue Table */}
         <div className="rounded-2xl bg-card border border-line overflow-hidden">
           {loading ? (
             <div className="p-10 text-center text-sm text-secondary">Loading shipments queue...</div>
@@ -357,7 +525,6 @@ export default function ConsolePage() {
                     <th className="py-3 px-4">Mode &amp; Ports</th>
                     <th className="py-3 px-4">Status</th>
                     <th className="py-3 px-4">Payment</th>
-                    <th className="py-3 px-4">Fare</th>
                     <th className="py-3 px-4 text-right">Operations</th>
                   </tr>
                 </thead>
@@ -366,6 +533,8 @@ export default function ConsolePage() {
                     const isHeld = s.customs_status === 'held' || s.current_status === 'CUSTOMS_HOLD';
                     const payStatus = (s.payment_status || 'unpaid').toLowerCase();
                     const paymentRow = paymentsByShipment[s.id];
+                    const displayStatus =
+                      s.current_status === 'CREATED' ? 'PICKED_UP' : s.current_status;
 
                     return (
                       <tr key={s.id} className="hover:bg-surface/60 transition">
@@ -375,7 +544,7 @@ export default function ConsolePage() {
                         </td>
                         <td className="py-3.5 px-4 text-xs">
                           <p className="font-semibold uppercase text-primary">
-                            {(s.transport_mode || 'air')} Freight
+                            {s.transport_mode || 'air'} Freight
                           </p>
                           <p className="text-secondary">
                             {s.origin_port || s.origin_zone} → {s.destination_port || s.destination_zone}
@@ -396,7 +565,7 @@ export default function ConsolePage() {
                                 : 'bg-brand-orange/15 text-brand-orange'
                             }`}
                           >
-                            {isHeld ? 'HELD AT CUSTOMS' : s.current_status.replaceAll('_', ' ')}
+                            {isHeld ? 'HELD AT CUSTOMS' : displayStatus.replaceAll('_', ' ')}
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-xs">
@@ -414,9 +583,6 @@ export default function ConsolePage() {
                               {paymentRow.tx_hash}
                             </p>
                           )}
-                        </td>
-                        <td className="py-3.5 px-4 font-semibold">
-                          ${Number(s.price_amount || 0).toFixed(2)}
                         </td>
                         <td className="py-3.5 px-4 text-right">
                           <div className="inline-flex items-center gap-1.5">
@@ -469,7 +635,286 @@ export default function ConsolePage() {
         </div>
       </main>
 
-      {/* Scan & Customs Drawer/Modal */}
+      {createOpen && (
+        <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4 overflow-y-auto">
+          <form
+            onSubmit={handleCreateShipment}
+            className="w-full max-w-3xl rounded-2xl bg-card border border-line shadow-2xl overflow-hidden my-6"
+          >
+            <div className="px-6 py-4 border-b border-line flex items-center justify-between">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-brand-orange">
+                  Manual Dispatch Entry
+                </p>
+                <h2 className="text-lg font-bold text-primary">Add Shipment (Backdate Supported)</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="p-2 rounded-lg border border-line text-secondary hover:text-primary"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4 text-sm max-h-[75vh] overflow-y-auto">
+              <div className="grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-secondary mb-1">Tracking #</label>
+                  <input
+                    required
+                    value={manualForm.tracking_number}
+                    onChange={(e) => setManualForm((p) => ({ ...p, tracking_number: e.target.value }))}
+                    className="w-full px-3 py-2.5 rounded-lg bg-surface border border-line font-mono text-primary"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-secondary mb-1">
+                    Assign Customer (optional)
+                  </label>
+                  <select
+                    value={manualForm.customer_id}
+                    onChange={(e) => setManualForm((p) => ({ ...p, customer_id: e.target.value }))}
+                    className="w-full px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                  >
+                    <option value="">Unassigned / Guest shipment</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.full_name} {c.phone ? `(${c.phone})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-surface border border-line grid sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-secondary mb-1">
+                    Backdate Created / Scan At
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={manualForm.created_at_local}
+                    onChange={(e) => setManualForm((p) => ({ ...p, created_at_local: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg bg-card border border-line text-primary"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-secondary mb-1">Initial Status</label>
+                  <select
+                    value={manualForm.current_status}
+                    onChange={(e) =>
+                      setManualForm((p) => ({
+                        ...p,
+                        current_status: e.target.value,
+                        customs_status: e.target.value === 'CUSTOMS_HOLD' ? 'held' : p.customs_status,
+                      }))
+                    }
+                    className="w-full px-3 py-2 rounded-lg bg-card border border-line text-primary"
+                  >
+                    {SCAN_STATUSES.map((st) => (
+                      <option key={st} value={st}>
+                        {st.replaceAll('_', ' ')}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-secondary mb-1">
+                    Delivered At (if Delivered)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    disabled={manualForm.current_status !== 'DELIVERED'}
+                    value={manualForm.delivered_at_local}
+                    onChange={(e) => setManualForm((p) => ({ ...p, delivered_at_local: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-lg bg-card border border-line text-primary disabled:opacity-50"
+                  />
+                </div>
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <input
+                  required
+                  placeholder="Sender name"
+                  value={manualForm.sender_name}
+                  onChange={(e) => setManualForm((p) => ({ ...p, sender_name: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+                <input
+                  required
+                  placeholder="Sender phone"
+                  value={manualForm.sender_phone}
+                  onChange={(e) => setManualForm((p) => ({ ...p, sender_phone: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+                <input
+                  required
+                  placeholder="Sender address"
+                  value={manualForm.sender_address}
+                  onChange={(e) => setManualForm((p) => ({ ...p, sender_address: e.target.value }))}
+                  className="sm:col-span-2 px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+                <input
+                  required
+                  placeholder="Recipient name"
+                  value={manualForm.receiver_name}
+                  onChange={(e) => setManualForm((p) => ({ ...p, receiver_name: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+                <input
+                  required
+                  placeholder="Recipient phone"
+                  value={manualForm.receiver_phone}
+                  onChange={(e) => setManualForm((p) => ({ ...p, receiver_phone: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+                <input
+                  required
+                  placeholder="Recipient address"
+                  value={manualForm.receiver_address}
+                  onChange={(e) => setManualForm((p) => ({ ...p, receiver_address: e.target.value }))}
+                  className="sm:col-span-2 px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-3">
+                <select
+                  value={manualForm.transport_mode}
+                  onChange={(e) => setManualForm((p) => ({ ...p, transport_mode: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                >
+                  <option value="air">Air Freight</option>
+                  <option value="sea">Sea Freight</option>
+                  <option value="road">Road Freight</option>
+                </select>
+                <select
+                  value={manualForm.service_level}
+                  onChange={(e) => setManualForm((p) => ({ ...p, service_level: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                >
+                  <option value="express">Express</option>
+                  <option value="standard">Standard</option>
+                </select>
+                <input
+                  type="number"
+                  step="0.01"
+                  placeholder="Weight (kg)"
+                  value={manualForm.weight_kg}
+                  onChange={(e) => setManualForm((p) => ({ ...p, weight_kg: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-3">
+                <input
+                  placeholder="Origin port / hub"
+                  value={manualForm.origin_port}
+                  onChange={(e) => setManualForm((p) => ({ ...p, origin_port: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+                <input
+                  placeholder="Destination port / hub"
+                  value={manualForm.destination_port}
+                  onChange={(e) => setManualForm((p) => ({ ...p, destination_port: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+                <select
+                  value={manualForm.payment_status}
+                  onChange={(e) => setManualForm((p) => ({ ...p, payment_status: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                >
+                  <option value="paid">Paid</option>
+                  <option value="confirming">Confirming</option>
+                  <option value="unpaid">Unpaid</option>
+                </select>
+              </div>
+
+              <div className="grid sm:grid-cols-3 gap-3">
+                <input
+                  placeholder="Package type"
+                  value={manualForm.package_type}
+                  onChange={(e) => setManualForm((p) => ({ ...p, package_type: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+                <input
+                  placeholder="Dimensions (e.g. 40x30x25 cm)"
+                  value={manualForm.dimensions_cm}
+                  onChange={(e) => setManualForm((p) => ({ ...p, dimensions_cm: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+                <input
+                  type="date"
+                  value={manualForm.estimated_arrival}
+                  onChange={(e) => setManualForm((p) => ({ ...p, estimated_arrival: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+              </div>
+
+              <div className="p-4 rounded-xl bg-surface border border-line grid sm:grid-cols-3 gap-3">
+                <select
+                  value={manualForm.customs_status}
+                  onChange={(e) => setManualForm((p) => ({ ...p, customs_status: e.target.value }))}
+                  className="px-3 py-2 rounded-lg bg-card border border-line text-primary"
+                >
+                  <option value="none">Customs: Not applicable</option>
+                  <option value="pending">Customs: Pending</option>
+                  <option value="held">Customs: Held</option>
+                  <option value="cleared">Customs: Cleared</option>
+                </select>
+                <input
+                  placeholder="Customs location"
+                  value={manualForm.customs_location}
+                  onChange={(e) => setManualForm((p) => ({ ...p, customs_location: e.target.value }))}
+                  className="px-3 py-2 rounded-lg bg-card border border-line text-primary"
+                />
+                <input
+                  placeholder="Customs note"
+                  value={manualForm.customs_note}
+                  onChange={(e) => setManualForm((p) => ({ ...p, customs_note: e.target.value }))}
+                  className="px-3 py-2 rounded-lg bg-card border border-line text-primary"
+                />
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-3">
+                <input
+                  placeholder="Initial scan location (optional)"
+                  value={manualForm.initial_location_label}
+                  onChange={(e) =>
+                    setManualForm((p) => ({ ...p, initial_location_label: e.target.value }))
+                  }
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+                <input
+                  placeholder="Initial tracking note (optional)"
+                  value={manualForm.initial_notes}
+                  onChange={(e) => setManualForm((p) => ({ ...p, initial_notes: e.target.value }))}
+                  className="px-3 py-2.5 rounded-lg bg-surface border border-line text-primary"
+                />
+              </div>
+            </div>
+
+            <div className="px-6 py-4 border-t border-line flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="px-4 py-2 rounded-lg border border-line text-sm text-secondary"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creating}
+                className="px-5 py-2 rounded-lg bg-brand-orange hover:bg-brand-orange-hover text-white text-sm font-semibold flex items-center gap-2 disabled:opacity-50"
+              >
+                {creating && <Loader2 className="w-4 h-4 animate-spin" />}
+                Create Shipment
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
       {activeShipment && (
         <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4 overflow-y-auto">
           <form
@@ -614,7 +1059,6 @@ export default function ConsolePage() {
                 </div>
               </div>
 
-              {/* Customs Hold Section */}
               <div className="p-4 rounded-xl bg-surface border border-line space-y-3">
                 <div className="grid sm:grid-cols-2 gap-3">
                   <div>
