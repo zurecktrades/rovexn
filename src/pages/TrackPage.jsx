@@ -394,9 +394,7 @@ export default function TrackPage() {
                     <span className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${statusColor}`}>
                       {statusLabel}
                     </span>
-                    <span className={`inline-flex items-center rounded-full px-3 py-1.5 text-xs font-semibold ring-1 ring-inset ${paymentBadge.className}`}>
-                      {paymentBadge.label}
-                    </span>
+                    
                   </div>
                 </div>
               </div>
@@ -628,13 +626,10 @@ export default function TrackPage() {
             >
               <div className="flex flex-wrap items-end justify-between gap-3 border-b border-line pb-5">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-[0.15em] text-brand-orange">
+                  <p className="text-sm font-bold uppercase tracking-[0.15em] text-brand-orange">
                     Tracking history
                   </p>
-                  <h3 className="mt-1 text-xl font-bold text-primary">Shipment journey</h3>
-                  <p className="mt-1 text-sm text-secondary">
-                    Recorded scans and shipment milestones.
-                  </p>
+                 
                 </div>
                 <span className="rounded-full bg-surface px-3 py-1.5 text-xs font-semibold text-secondary">
                   {events.length} {events.length === 1 ? 'update' : 'updates'}
