@@ -19,7 +19,7 @@ export default defineConfig({
         'screenshots/mobile-track.png',
       ],
       manifest: {
-        name: 'Rovexn — Freight & Parcel Tracking',
+        name: 'Rovexn — Book Shipping & Parcel Tracking',
         short_name: 'Rovexn',
         description:
           'Book shipments, print waybills, manage customs holds, and follow every air, sea, and road freight scan in real time.',
