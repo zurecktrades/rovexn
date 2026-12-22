@@ -474,13 +474,13 @@ export default function ConsolePage() {
   }, [shipments]);
 
   return (
-    <div className="min-h-screen bg-page text-primary flex flex-col">
+    <div className="min-h-screen bg-page text-primary font-sans flex flex-col">
       <Navbar />
 
       <main className="max-w-7xl mx-auto px-4 py-8 w-full flex-1 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl sm:text-3xl font-bold text-primary">Rovexn Admin Console</h1>
+            <h1 className="text-2xl sm:text-3xl font-bold text-primary">Rovexn Console</h1>
             <p className="text-sm text-secondary mt-0.5">
               Create shipments, post freight scans, manage customs holds, verify crypto deposits, and print waybills.
             </p>
@@ -491,7 +491,7 @@ export default function ConsolePage() {
               onClick={loadConsoleData}
               className="px-4 py-2 rounded-xl border border-line bg-card text-sm font-semibold text-primary hover:bg-surface"
             >
-              Refresh Queue
+              Reload page
             </button>
             <button
               type="button"
@@ -770,7 +770,7 @@ export default function ConsolePage() {
                 <p className="text-xs font-bold uppercase tracking-wider text-brand-orange">
                   Manual Dispatch Entry
                 </p>
-                <h2 className="text-lg font-bold text-primary">Add Shipment (Backdate Supported)</h2>
+                <h2 className="text-lg font-bold text-primary">Add Shipment</h2>
               </div>
               <button
                 type="button"
@@ -833,7 +833,7 @@ export default function ConsolePage() {
               <div className="p-4 rounded-xl bg-surface border border-line grid sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-secondary mb-1">
-                    Backdate Created / Scan At
+                    Create Record Date
                   </label>
                   <input
                     type="datetime-local"
@@ -1086,7 +1086,7 @@ export default function ConsolePage() {
               <div className="p-3.5 rounded-xl bg-surface border border-line grid sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-secondary mb-1">
-                    Backdate Scan At (optional)
+                    Backdate 
                   </label>
                   <input
                     type="datetime-local"
